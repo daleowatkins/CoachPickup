@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dales Coach Pickup Locator</title>
+    
+    <!-- 1. Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 2. Load Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <!-- 3. Load React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- 4. Load Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-slate-50">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- ICONS ---
+        const Bus = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M8 6v6" /><path d="M15 6v6" /><path d="M2 12h19.6" /><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3" /><circle cx="7" cy="18" r="2" /><path d="M9 18h5" /><circle cx="16" cy="18" r="2" /></svg>
+        );
+        const Search = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+        );
+        const ExternalLink = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
+        );
+        const Copy = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
+        );
+        const AlertCircle = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></svg>
+        );
+        const Loader2 = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
+        );
+        const Move = (props) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><polyline points="5 9 2 12 5 15" /><polyline points="9 5 12 2 15 5" /><polyline points="19 9 22 12 19 15" /><polyline points="9 19 12 22 15 19" /><line x1="2" x2="22" y1="12" y2="12" /><line x1="12" x2="12" y1="2" y2="22" /></svg>
+        );
+
+        const debounce = (func, delay) => {
+            let timeoutId;
+            return (...args) => {
+                clearTimeout(timeoutId);
+                timeoutId = setTimeout(() => {
+                    func.apply(this, args);
+                }, delay);
+            };
+        };
+
+        function App() {
+            const [address, setAddress] = useState('');
+            const [loading, setLoading] = useState(false);
+            const [error, setError] = useState(null);
+            const [result, setResult] = useState(null);
+            
+            const mapRef = useRef(null);
+            const mapInstanceRef = useRef(null);
+            const markerRef = useRef(null);
+
+            // 1. Initialize Map ONCE when result is first found
+            useEffect(() => {
+                if (result && mapRef.current && !mapInstanceRef.current && window.L) {
+                    const L = window.L;
+                    try {
+                        const initialLat = parseFloat(result.lat);
+                        const initialLon = parseFloat(result.lon);
+
+                        // Create Map
+                        const map = L.map(mapRef.current).setView([initialLat, initialLon], 18);
+                        
+                        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                        }).addTo(map);
+
+                        mapInstanceRef.current = map;
+                        
+                        // Fix sizing
+                        setTimeout(() => map.invalidateSize(), 100);
+
+                    } catch (e) {
+                        console.error("Map init error:", e);
+                    }
+                }
+            }, [result]); // Dependency on result ensures it runs when search succeeds
+
+            // 2. Update Marker & View when result changes
+            useEffect(() => {
+                if (result && mapInstanceRef.current && window.L) {
+                    const L = window.L;
+                    const map = mapInstanceRef.current;
+                    const lat = parseFloat(result.lat);
+                    const lon = parseFloat(result.lon);
+                    
+                    // Update View
+                    map.setView([lat, lon], 18);
+
+                    // Remove old marker
+                    if (markerRef.current) {
+                        markerRef.current.remove();
+                    }
+
+                    // Add new draggable marker
+                    const marker = L.marker([lat, lon], { draggable: true }).addTo(map);
+                    marker.bindPopup("<strong>Pickup Point</strong><br>Drag to adjust").openPopup();
+
+                    // Drag Event Listener
+                    marker.on('dragend', (e) => {
+                        const newPos = e.target.getLatLng();
+                        
+                        // Force update state with new coordinates
+                        setResult(prev => ({
+                            ...prev,
+                            lat: newPos.lat,
+                            lon: newPos.lng,
+                            w3wLink: `https://what3words.com/${newPos.lat.toFixed(6)},${newPos.lng.toFixed(6)}`
+                        }));
+                    });
+
+                    markerRef.current = marker;
+                    map.invalidateSize();
+                }
+            }, [result]); // Runs whenever result updates (search OR drag)
+
+            const performSearch = async (query) => {
+                if (!query.trim()) return;
+
+                setLoading(true);
+                setError(null);
+                setResult(null);
+
+                // Reset map instance on new search to ensure clean state
+                if (mapInstanceRef.current) {
+                    mapInstanceRef.current.remove();
+                    mapInstanceRef.current = null;
+                }
+
+                try {
+                    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=gb&limit=1`;
+                    const response = await fetch(url);
+                    const data = await response.json();
+
+                    if (data.length === 0) {
+                        setError('Location not found. Try checking the spelling or postcode.');
+                    } else {
+                        const location = data[0];
+                        setResult({
+                            lat: location.lat,
+                            lon: location.lon,
+                            displayName: location.display_name,
+                            w3wLink: `https://what3words.com/${location.lat},${location.lon}`
+                        });
+                    }
+                } catch (err) {
+                    setError('Failed to fetch location data.');
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const debouncedSearch = useRef(debounce(performSearch, 500)).current;
+
+            useEffect(() => {
+                if (address.length > 3) {
+                    debouncedSearch(address);
+                } else {
+                    setResult(null);
+                    setError(null);
+                }
+            }, [address]);
+
+            const copyToClipboard = (text) => {
+                const el = document.createElement('textarea');
+                el.value = text;
+                document.body.appendChild(el);
+                el.select();
+                document.execCommand('copy');
+                document.body.removeChild(el);
+            };
+
+            return (
+                <div className="min-h-screen bg-slate-50 p-4 md:p-8 font-sans text-slate-900">
+                    <div className="max-w-3xl mx-auto space-y-6">
+                        
+                        <div className="text-center space-y-2">
+                            <div className="inline-flex items-center justify-center p-4 bg-purple-700 rounded-full shadow-lg mb-2">
+                                <Bus className="text-white w-8 h-8" />
+                            </div>
+                            <h1 className="text-3xl font-extrabold text-slate-800 tracking-tight">Dales Coach Pickup Locator</h1>
+                            <p className="text-slate-500">Find and confirm precise coach pickup points.</p>
+                        </div>
+
+                        <div className="bg-white rounded-2xl shadow-xl p-6 border border-slate-100">
+                            <div className="relative">
+                                <input
+                                    type="text"
+                                    value={address}
+                                    onChange={(e) => setAddress(e.target.value)}
+                                    placeholder="Search pickup location..."
+                                    className="w-full pl-12 pr-4 py-4 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-purple-500 outline-none transition-all text-lg"
+                                />
+                                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-6 h-6" />
+                                {loading && (
+                                    <div className="absolute right-4 top-1/2 -translate-y-1/2 text-purple-600">
+                                        <Loader2 className="animate-spin w-6 h-6" />
+                                    </div>
+                                )}
+                            </div>
+                            {error && (
+                                <div className="mt-4 p-4 bg-purple-50 text-purple-700 rounded-xl flex items-center gap-3 animate-in fade-in slide-in-from-top-2 border border-purple-100">
+                                    <AlertCircle className="w-5 h-5 shrink-0" />
+                                    <p>{error}</p>
+                                </div>
+                            )}
+                        </div>
+
+                        {result && (
+                            <div className="grid md:grid-cols-2 gap-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                                <div className="bg-white rounded-2xl shadow-xl p-6 border border-slate-100 space-y-6 h-full flex flex-col justify-center">
+                                    <div>
+                                        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Pickup Location</h3>
+                                        <p className="text-sm text-slate-600 leading-relaxed font-medium">{result.displayName}</p>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 relative group">
+                                            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Latitude</h3>
+                                            <p className="font-mono text-lg font-semibold text-slate-800">{parseFloat(result.lat).toFixed(6)}</p>
+                                            <button onClick={() => copyToClipboard(result.lat)} className="absolute top-2 right-2 p-1.5 text-slate-400 hover:text-purple-600 hover:bg-purple-50 rounded-md transition-colors opacity-0 group-hover:opacity-100">
+                                                <Copy className="w-4 h-4" />
+                                            </button>
+                                        </div>
+                                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 relative group">
+                                            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Longitude</h3>
+                                            <p className="font-mono text-lg font-semibold text-slate-800">{parseFloat(result.lon).toFixed(6)}</p>
+                                            <button onClick={() => copyToClipboard(result.lon)} className="absolute top-2 right-2 p-1.5 text-slate-400 hover:text-purple-600 hover:bg-purple-50 rounded-md transition-colors opacity-0 group-hover:opacity-100">
+                                                <Copy className="w-4 h-4" />
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="pt-4 border-t border-slate-100">
+                                        <div className="flex justify-between items-end mb-2">
+                                            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">What3Words Link</h3>
+                                            <button onClick={() => copyToClipboard(result.w3wLink)} className="flex items-center gap-1 text-xs text-purple-600 hover:text-purple-700 font-medium px-2 py-1 bg-purple-50 hover:bg-purple-100 rounded-lg transition-colors">
+                                                <Copy className="w-3 h-3" />
+                                                Copy Link
+                                            </button>
+                                        </div>
+                                        <a href={result.w3wLink} target="_blank" rel="noreferrer" className="flex items-center justify-between w-full p-4 bg-purple-700 hover:bg-purple-800 text-white rounded-xl transition-all shadow-md group">
+                                            <div className="flex items-center gap-3 overflow-hidden">
+                                                <div className="bg-white/20 p-2 rounded-lg shrink-0">
+                                                    <span className="font-black text-xl leading-none">///</span>
+                                                </div>
+                                                <div className="flex flex-col text-left overflow-hidden">
+                                                    <span className="font-bold text-sm opacity-90 truncate">Open Pickup Point</span>
+                                                    <span className="text-xs opacity-75 truncate">{result.w3wLink}</span>
+                                                </div>
+                                            </div>
+                                            <ExternalLink className="w-5 h-5 opacity-75 group-hover:translate-x-1 transition-transform shrink-0" />
+                                        </a>
+                                    </div>
+                                </div>
+
+                                <div className="bg-white rounded-2xl shadow-xl overflow-hidden border border-slate-100 relative h-96 min-h-[384px]">
+                                    <div ref={mapRef} className="absolute inset-0 w-full h-full z-0" style={{ minHeight: '100%' }}></div>
+                                    <div className="absolute top-4 right-4 z-[1000] bg-white/90 backdrop-blur px-3 py-1 rounded-full text-xs font-medium text-slate-500 shadow-sm border border-slate-200 pointer-events-none flex items-center gap-1">
+                                        <Move className="w-3 h-3" />
+                                        Drag pin to adjust pickup
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                        
+                        <div className="text-center text-slate-400 text-xs mt-8 pb-8">
+                            <p>Dales Coach Pickup Locator • Powered by OpenStreetMap</p>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
